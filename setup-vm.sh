@@ -3,11 +3,14 @@ set -euo pipefail
 
 # ==============================================================================
 # VM Bootstrap Script for my-room
-# Supported OS: Ubuntu (22.04, 24.04, latest) & Debian (12, 13.x)
+# Supported OS:
+#   - Ubuntu (22.04, 24.04, latest)
+#   - Debian (12, 13.x)
+#   - Amazon Linux (AL2023, AL2)
 # Actions:
 #   1. System update & upgrade
 #   2. Persistent swapfile (RAM <= 4GB: x2, RAM > 4GB: x1.5)
-#   3. Docker Engine + Docker Compose plugin (official Docker repo)
+#   3. Docker Engine + Docker Compose v2 plugin
 # ==============================================================================
 
 FORCE_SWAP=false
@@ -42,30 +45,55 @@ fi
 source /etc/os-release
 
 OS_ID="${ID:-}"
+OS_VERSION="${VERSION_ID:-}"
 CODENAME="${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}"
 
 case "$OS_ID" in
   ubuntu|debian)
     [[ -n "$CODENAME" ]] || err "Cannot detect OS codename from /etc/os-release"
     ;;
+  amzn)
+    case "$OS_VERSION" in
+      2|2023) ;;
+      *) warn "Untested Amazon Linux version: ${OS_VERSION:-unknown}; proceeding..." ;;
+    esac
+    ;;
   *)
-    err "Unsupported OS: ${OS_ID:-unknown}. Supported: Ubuntu (22.04, 24.04, latest), Debian (12, 13.x)."
+    err "Unsupported OS: ${OS_ID:-unknown}. Supported: Ubuntu (22.04, 24.04, latest), Debian (12, 13.x), Amazon Linux (2, 2023)."
     ;;
 esac
 
-log "Detected OS: ${PRETTY_NAME:-$OS_ID} (id=$OS_ID, codename=$CODENAME)"
-
-export DEBIAN_FRONTEND=noninteractive
+log "Detected OS: ${PRETTY_NAME:-$OS_ID} (id=$OS_ID, version=${OS_VERSION:-n/a}, codename=${CODENAME:-n/a})"
 
 # ------------------------------------------------------------------------------
 # 1. System Update & Upgrade
 # ------------------------------------------------------------------------------
-log "Updating apt cache and upgrading system packages..."
-apt-get update -y
-apt-get upgrade -y \
-  -o Dpkg::Options::="--force-confdef" \
-  -o Dpkg::Options::="--force-confold"
-apt-get install -y ca-certificates curl gnupg
+update_system() {
+  log "Updating and upgrading system packages..."
+  case "$OS_ID" in
+    ubuntu|debian)
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -y
+      apt-get upgrade -y \
+        -o Dpkg::Options::="--force-confdef" \
+        -o Dpkg::Options::="--force-confold"
+      apt-get install -y ca-certificates curl gnupg
+      ;;
+    amzn)
+      if command -v dnf >/dev/null 2>&1; then
+        dnf upgrade -y
+        dnf install -y ca-certificates
+        command -v curl >/dev/null 2>&1 || dnf install -y curl
+      else
+        yum update -y
+        yum install -y ca-certificates
+        command -v curl >/dev/null 2>&1 || yum install -y curl
+      fi
+      ;;
+  esac
+}
+
+update_system
 
 # ------------------------------------------------------------------------------
 # 2. Swapfile Setup (<= 4GB RAM: x2 | > 4GB RAM: x1.5, persistent in /etc/fstab)
@@ -129,23 +157,39 @@ setup_swap
 # ------------------------------------------------------------------------------
 # 3. Docker & Docker Compose Plugin
 # ------------------------------------------------------------------------------
+install_docker_compose_plugin() {
+  local arch plugin_dir="/usr/local/lib/docker/cli-plugins"
+  arch=$(uname -m)
+  case "$arch" in
+    x86_64|aarch64) ;;
+    *) err "Unsupported CPU architecture for Docker Compose plugin: $arch" ;;
+  esac
+
+  log "Installing Docker Compose v2 plugin for $arch..."
+  mkdir -p "$plugin_dir"
+  curl -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-${arch}" \
+    -o "${plugin_dir}/docker-compose"
+  chmod +x "${plugin_dir}/docker-compose"
+}
+
 install_docker() {
-  log "Removing conflicting legacy Docker/Podman packages if any..."
-  for pkg in docker.io docker-doc docker-compose docker-compose-v2 podman-docker containerd runc; do
-    if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
-      apt-get remove -y "$pkg"
-    fi
-  done
+  case "$OS_ID" in
+    ubuntu|debian)
+      log "Removing conflicting legacy Docker/Podman packages if any..."
+      for pkg in docker.io docker-doc docker-compose docker-compose-v2 podman-docker containerd runc; do
+        if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
+          apt-get remove -y "$pkg"
+        fi
+      done
 
-  log "Adding Docker official GPG key and APT repository..."
-  install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc
-  chmod a+r /etc/apt/keyrings/docker.asc
+      log "Adding Docker official GPG key and APT repository..."
+      install -m 0755 -d /etc/apt/keyrings
+      curl -fsSL "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc
+      chmod a+r /etc/apt/keyrings/docker.asc
 
-  # Remove legacy .list file if present to avoid duplicate source warnings
-  rm -f /etc/apt/sources.list.d/docker.list
+      rm -f /etc/apt/sources.list.d/docker.list
 
-  cat > /etc/apt/sources.list.d/docker.sources <<EOF
+      cat > /etc/apt/sources.list.d/docker.sources <<EOF
 Types: deb
 URIs: https://download.docker.com/linux/${OS_ID}
 Suites: ${CODENAME}
@@ -153,9 +197,24 @@ Components: stable
 Signed-By: /etc/apt/keyrings/docker.asc
 EOF
 
-  apt-get update -y
-  log "Installing Docker Engine and Docker Compose plugin..."
-  apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+      apt-get update -y
+      log "Installing Docker Engine and Docker Compose plugin..."
+      apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+      ;;
+
+    amzn)
+      log "Installing Docker on Amazon Linux..."
+      if command -v dnf >/dev/null 2>&1; then
+        dnf install -y docker
+      elif command -v amazon-linux-extras >/dev/null 2>&1; then
+        amazon-linux-extras install -y docker
+      else
+        yum install -y docker
+      fi
+
+      install_docker_compose_plugin
+      ;;
+  esac
 
   systemctl enable --now docker
 
@@ -170,8 +229,19 @@ install_docker
 # ------------------------------------------------------------------------------
 # 4. Cleanup & Summary
 # ------------------------------------------------------------------------------
-apt-get autoremove -y
-apt-get clean
+case "$OS_ID" in
+  ubuntu|debian)
+    apt-get autoremove -y
+    apt-get clean
+    ;;
+  amzn)
+    if command -v dnf >/dev/null 2>&1; then
+      dnf clean all
+    else
+      yum clean all
+    fi
+    ;;
+esac
 
 echo
 log "=== SETUP COMPLETE ==="

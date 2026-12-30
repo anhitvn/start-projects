@@ -7,6 +7,7 @@ Tổng hợp script & Docker Compose mẫu để dựng nhanh VM và các servic
 Hỗ trợ:
 - **Ubuntu**: `22.04` (Jammy), `24.04` (Noble), `latest`
 - **Debian**: `12` (Bookworm), `13.x` (Trixie)
+- **Amazon Linux (AWS)**: `AL2023`, `AL2`
 
 Script tự động thực hiện:
 1. Update & upgrade toàn bộ package hiện tại (`apt-get update && apt-get upgrade`).
