@@ -1,11 +1,46 @@
-Tổng hợp về Docker
+# start-projects
 
-Setup on CentOS 6
+Tổng hợp script & Docker Compose mẫu để dựng nhanh VM và các service nền tảng.
 
-Setup on CentOS 7
+## 1. Setup VM mới (`setup-vm.sh`)
 
-Setup on Ubuntu 18.04
+Hỗ trợ:
+- **Ubuntu**: `22.04` (Jammy), `24.04` (Noble), `latest`
+- **Debian**: `12` (Bookworm), `13.x` (Trixie)
 
-Setup on Ubuntu 22.04
+Script tự động thực hiện:
+1. Update & upgrade toàn bộ package hiện tại (`apt-get update && apt-get upgrade`).
+2. Tạo và **set cứng swapfile** trong `/etc/fstab` + tối ưu `vm.swappiness=10`:
+   - RAM `<= 4GB`: swapfile = `x2` RAM
+   - RAM `> 4GB`: swapfile = `x1.5` RAM
+3. Cài **Docker Engine** + **Docker Compose plugin** (`docker compose`) từ repo chính thức của Docker, bật service và thêm user hiện tại vào group `docker`.
 
-Setup on Ubuntu 24.04
+### Cách chạy nhanh
+
+Chạy trực tiếp từ GitHub:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/anhitvn/start-projects/main/setup-vm.sh -o setup-vm.sh
+sudo bash setup-vm.sh
+```
+
+Hoặc clone repo rồi chạy:
+
+```bash
+git clone git@github.com:anhitvn/start-projects.git
+cd start-projects
+sudo bash setup-vm.sh
+```
+
+Tùy chọn tạo lại swapfile nếu đã có `/swapfile` trước đó:
+
+```bash
+sudo bash setup-vm.sh --force-swap
+```
+
+Sau khi chạy xong, đăng nhập lại SSH (hoặc chạy `newgrp docker`) để dùng `docker` không cần `sudo`.
+
+## 2. Docker Compose mẫu
+
+- [redis-rabbitmq/](redis-rabbitmq/) — Redis & RabbitMQ (kèm cấu hình MQTT plugin)
+- [data.mongodb/](data.mongodb/) — MongoDB
